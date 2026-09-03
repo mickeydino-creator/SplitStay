@@ -1,50 +1,64 @@
-import Database from 'better-sqlite3';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'splitstay.db');
+const { Pool } = pg;
 
-export const db = new Database(dbPath);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+if (!process.env.DATABASE_URL) {
+  throw new Error(
+    'DATABASE_URL is not set. Provision a Postgres database (Vercel Postgres, Neon, Supabase, etc.) ' +
+      'and set DATABASE_URL in your environment.',
+  );
+}
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS households (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+export const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: false },
+});
 
-CREATE TABLE IF NOT EXISTS members (
-  id TEXT PRIMARY KEY,
-  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+let schemaReady;
 
-CREATE TABLE IF NOT EXISTS expenses (
-  id TEXT PRIMARY KEY,
-  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
-  description TEXT NOT NULL,
-  amount REAL NOT NULL,
-  category TEXT NOT NULL,
-  paid_by TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-  split_among TEXT NOT NULL, -- JSON array of member ids
-  is_recurring INTEGER NOT NULL DEFAULT 0,
-  recurrence_interval TEXT, -- 'monthly' | null
-  date TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+// Runs once per warm process (serverless-friendly): the first query on a
+// cold start awaits this; every later query on the same instance reuses it.
+export function ensureSchema() {
+  if (!schemaReady) {
+    schemaReady = pool.query(`
+      CREATE TABLE IF NOT EXISTS households (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
 
-CREATE TABLE IF NOT EXISTS settlements (
-  id TEXT PRIMARY KEY,
-  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
-  from_member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-  to_member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-  amount REAL NOT NULL,
-  instant INTEGER NOT NULL DEFAULT 0,
-  fee REAL NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-`);
+      CREATE TABLE IF NOT EXISTS members (
+        id TEXT PRIMARY KEY,
+        household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY,
+        household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+        description TEXT NOT NULL,
+        amount DOUBLE PRECISION NOT NULL,
+        category TEXT NOT NULL,
+        paid_by TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        split_among JSONB NOT NULL,
+        is_recurring BOOLEAN NOT NULL DEFAULT false,
+        recurrence_interval TEXT,
+        date DATE NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS settlements (
+        id TEXT PRIMARY KEY,
+        household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+        from_member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        to_member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        amount DOUBLE PRECISION NOT NULL,
+        instant BOOLEAN NOT NULL DEFAULT false,
+        fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `);
+  }
+  return schemaReady;
+}

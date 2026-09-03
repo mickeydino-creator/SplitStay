@@ -5,7 +5,7 @@ export function computeNetBalances(members, expenses, settlements) {
   const net = Object.fromEntries(members.map((m) => [m.id, 0]));
 
   for (const expense of expenses) {
-    const splitAmong = JSON.parse(expense.split_among);
+    const splitAmong = expense.split_among; // Postgres jsonb column, already an array
     if (splitAmong.length === 0) continue;
     const share = expense.amount / splitAmong.length;
 

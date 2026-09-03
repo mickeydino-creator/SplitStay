@@ -1,0 +1,13 @@
+{
+  "name": "splitstay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vercel serverless function entrypoint dependencies for the SplitStay API (see api/index.js and server/).",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "nanoid": "^5.0.7",
+    "pg": "^8.13.0"
+  }
+}
